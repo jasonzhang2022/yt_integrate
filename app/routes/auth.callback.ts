@@ -20,8 +20,9 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   try {
     // 1. Exchange Authorization Code for Tokens
-    const client = createOAuth2Client();
-    const { tokens } = await client.getToken(code);
+    const redirectUri = `${url.origin}/auth/google/callback`;
+    const client = createOAuth2Client(undefined, redirectUri);
+    const { tokens } = await client.getToken({ code, redirect_uri: redirectUri });
 
     const session = await sessionStorage.getSession(request.headers.get("Cookie"));
     const existingTokens = session.get("tokens") || {};

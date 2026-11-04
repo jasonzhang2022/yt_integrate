@@ -15,8 +15,8 @@ export const sessionStorage = createCookieSessionStorage({
   },
 });
 
-export function createOAuth2Client(tokens?: any) {
-  const client = new google.auth.OAuth2(CLIENT_ID, CLIENT_SECRET, REDIRECT_URI);
+export function createOAuth2Client(tokens?: any, redirectUri: string = REDIRECT_URI) {
+  const client = new google.auth.OAuth2(CLIENT_ID, CLIENT_SECRET, redirectUri);
   if (tokens) {
     client.setCredentials(tokens);
   }
