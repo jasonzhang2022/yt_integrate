@@ -136,7 +136,7 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
               <div className="flex w-full gap-2 justify-center">
                 <button
                   onClick={() => {
-                    const redirectUri = "http://localhost:5173/auth/google/callback";
+                    const redirectUri = `${window.location.origin}/auth/google/callback`;
                     const scopes = ["https://www.googleapis.com/auth/youtube.readonly"];
                     if (includeProfileScopes) {
                       scopes.push("openid", "email", "profile", "https://www.googleapis.com/auth/drive");

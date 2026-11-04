@@ -1,7 +1,7 @@
 import { type LoaderFunctionArgs, redirect, createCookieSessionStorage } from "react-router";
 import { google } from "googleapis";
 
-const REDIRECT_URI = "http://localhost:5173/auth/google/callback";
+const REDIRECT_URI = process.env.REDIRECT_URI || "http://localhost:5173/auth/google/callback";
 
 // TODO: Load these from your client_secret.json or environment variables
 const CLIENT_ID = process.env.CLIENT_ID;
