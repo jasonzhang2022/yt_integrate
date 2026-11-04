@@ -1,21 +1,38 @@
-import { type LoaderFunctionArgs, redirect } from "react-router";
+import { type LoaderFunctionArgs, redirect, createCookieSessionStorage } from "react-router";
 import { google } from "googleapis";
 
-// In-memory OAuth2 client (Demo purpose only)
 const REDIRECT_URI = "http://localhost:5173/auth/google/callback";
-
-// In-memory storage for refresh token
-export let currentRefreshToken: string | null | undefined = null;
 
 // TODO: Load these from your client_secret.json or environment variables
 const CLIENT_ID = process.env.CLIENT_ID;
 const CLIENT_SECRET = process.env.CLIENT_SECRET;
 
-export const oauth2Client = new google.auth.OAuth2(
-  CLIENT_ID,
-  CLIENT_SECRET,
-  REDIRECT_URI
-);
+export const sessionStorage = createCookieSessionStorage({
+  cookie: {
+    name: "__session",
+    httpOnly: true,
+    path: "/",
+    sameSite: "lax",
+    secrets: [process.env.SESSION_SECRET || CLIENT_SECRET || "default_session_secret"],
+  },
+});
+
+export function createOAuth2Client(tokens?: any) {
+  const client = new google.auth.OAuth2(CLIENT_ID, CLIENT_SECRET, REDIRECT_URI);
+  if (tokens) {
+    client.setCredentials(tokens);
+  }
+  return client;
+}
+
+export async function getSessionOAuth2Client(request: Request) {
+  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+  const tokens = session.get("tokens");
+  if (!tokens || !tokens.access_token) {
+    return { client: null, session, tokens: null };
+  }
+  return { client: createOAuth2Client(tokens), session, tokens };
+}
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const url = new URL(request.url);
@@ -31,17 +48,22 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   try {
     // 1. Exchange Authorization Code for Tokens
-    const { tokens } = await oauth2Client.getToken(code);
-    oauth2Client.setCredentials(tokens);
+    const client = createOAuth2Client();
+    const { tokens } = await client.getToken(code);
 
-    if (tokens.refresh_token) {
-      currentRefreshToken = tokens.refresh_token;
-      console.log("Refresh Token retrieved and stored");
-    }
-    
-    console.log("Tokens saved in server memory");
+    const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+    const existingTokens = session.get("tokens") || {};
+    session.set("tokens", {
+      ...existingTokens,
+      ...tokens,
+      refresh_token: tokens.refresh_token || existingTokens.refresh_token,
+    });
 
-    return redirect("/");
+    return redirect("/", {
+      headers: {
+        "Set-Cookie": await sessionStorage.commitSession(session),
+      },
+    });
   } catch (error) {
     console.error("Auth callback error:", error);
     return redirect("/?error=internal_server_error");

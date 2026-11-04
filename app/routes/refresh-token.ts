@@ -1,21 +1,34 @@
-import { oauth2Client, currentRefreshToken } from "./auth.callback";
+import { type LoaderFunctionArgs } from "react-router";
+import { createOAuth2Client, sessionStorage } from "./auth.callback";
 
-export async function loader() {
-  if (!currentRefreshToken) {
+export async function loader({ request }: LoaderFunctionArgs) {
+  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+  const tokens = session.get("tokens");
+  const refreshToken = tokens?.refresh_token;
+
+  if (!refreshToken) {
     return Response.json({ error: "No refresh token available. Please sign in first." }, { status: 400 });
   }
 
   try {
-    // Set the refresh token
-    oauth2Client.setCredentials({
-      refresh_token: currentRefreshToken
-    });
+    const client = createOAuth2Client({ refresh_token: refreshToken });
 
     // Refresh the access token
-    const { credentials } = await oauth2Client.refreshAccessToken();
-    oauth2Client.setCredentials(credentials);
+    const { credentials } = await client.refreshAccessToken();
 
-    return Response.json({ success: true, accessToken: credentials.access_token });
+    const updatedTokens = {
+      ...tokens,
+      ...credentials,
+      refresh_token: credentials.refresh_token || refreshToken,
+    };
+    session.set("tokens", updatedTokens);
+
+    return Response.json(
+      { success: true, accessToken: credentials.access_token },
+      {
+        headers: { "Set-Cookie": await sessionStorage.commitSession(session) },
+      }
+    );
   } catch (error) {
     console.error("Error refreshing token:", error);
     return Response.json({ error: "Failed to refresh token" }, { status: 500 });

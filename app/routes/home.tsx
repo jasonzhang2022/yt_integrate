@@ -1,7 +1,7 @@
 import { google } from "googleapis";
 import type { Route } from "./+types/home";
 import { Welcome } from "../welcome/welcome";
-import { oauth2Client } from "./auth.callback";
+import { getSessionOAuth2Client } from "./auth.callback";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -12,14 +12,15 @@ export function meta({}: Route.MetaArgs) {
 
 export async function loader({ request }: Route.LoaderArgs) {
   let channels = null;
+  const { client } = await getSessionOAuth2Client(request);
 
-  if (oauth2Client.credentials && oauth2Client.credentials.access_token) {
+  if (client) {
     const cookie = request.headers.get("cookie") || "";
     const useSandbox = cookie.includes("useSandboxApi=true");
 
     const youtube = google.youtube({
       version: "v3",
-      auth: oauth2Client,
+      auth: client,
       ...(useSandbox && { rootUrl: "https://autopush-youtube.sandbox.googleapis.com" })
     });
     try {

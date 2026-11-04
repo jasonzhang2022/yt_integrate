@@ -1,10 +1,10 @@
 import { type LoaderFunctionArgs } from "react-router";
 import { google } from "googleapis";
-import { oauth2Client } from "./auth.callback";
+import { getSessionOAuth2Client } from "./auth.callback";
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  // Check if we have credentials (access token)
-  if (!oauth2Client.credentials || !oauth2Client.credentials.access_token) {
+  const { client } = await getSessionOAuth2Client(request);
+  if (!client) {
     return Response.json({ error: "No access token available" }, { status: 401 });
   }
 
@@ -13,7 +13,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
   const youtube = google.youtube({ 
     version: "v3", 
-    auth: oauth2Client,
+    auth: client,
     ...(useSandbox && { rootUrl: " https://autopush-youtube.sandbox.googleapis.com" })
   });
 
