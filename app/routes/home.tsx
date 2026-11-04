@@ -1,7 +1,7 @@
 import { google } from "googleapis";
 import type { Route } from "./+types/home";
 import { Welcome } from "../welcome/welcome";
-import { getSessionOAuth2Client } from "./auth.callback";
+import { getSessionOAuth2Client } from "../services/auth";
 
 export function meta({}: Route.MetaArgs) {
   return [

@@ -1,6 +1,6 @@
 import { type LoaderFunctionArgs } from "react-router";
 import { google } from "googleapis";
-import { getSessionOAuth2Client } from "./auth.callback";
+import { getSessionOAuth2Client } from "../services/auth";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const { client } = await getSessionOAuth2Client(request);

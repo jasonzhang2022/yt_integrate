@@ -1,5 +1,5 @@
 import { type LoaderFunctionArgs } from "react-router";
-import { createOAuth2Client, sessionStorage } from "./auth.callback";
+import { createOAuth2Client, sessionStorage } from "../services/auth";
 
 export async function loader({ request }: LoaderFunctionArgs) {
   const session = await sessionStorage.getSession(request.headers.get("Cookie"));
