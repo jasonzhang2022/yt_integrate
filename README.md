@@ -24,3 +24,15 @@ CLIENT_SECRET= the value above
 1. npm install
 2. npm run dev
 
+
+
+# run prod server
+ 1. Go to project directory and pull latest code: git pull
+
+2. Build the production bundle: npm run build
+
+3. Restart PM2 with updated build and environment: pm2 restart yt-app --update-env
+
+4. Clear old logs and verify status: pm2 flush; pm2 list
+
+5 after reboot: pm2 startup 
