@@ -2,13 +2,153 @@ import { useState, useEffect } from "react";
 import logoDark from "./logo-dark.svg";
 import logoLight from "./logo-light.svg";
 
-export function Welcome({ channels, clientId }: { channels?: any[] | null; clientId?: string }) {
+export type RawEndpointResponse = {
+  endpoint: string;
+  status: number | null;
+  ok: boolean;
+  body: unknown;
+  error?: string;
+};
+
+type ScopeOption = {
+  id: string;
+  label: string;
+  values: string[];
+};
+
+const SCOPE_OPTIONS: ScopeOption[] = [
+  {
+    id: "https://www.googleapis.com/auth/youtube",
+    label: "https://www.googleapis.com/auth/youtube",
+    values: ["https://www.googleapis.com/auth/youtube"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.readonly",
+    label: "https://www.googleapis.com/auth/youtube.readonly",
+    values: ["https://www.googleapis.com/auth/youtube.readonly"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtubepartner",
+    label: "https://www.googleapis.com/auth/youtubepartner",
+    values: ["https://www.googleapis.com/auth/youtubepartner"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.upload",
+    label: "https://www.googleapis.com/auth/youtube.upload",
+    values: ["https://www.googleapis.com/auth/youtube.upload"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.force-ssl",
+    label: "https://www.googleapis.com/auth/youtube.force-ssl",
+    values: ["https://www.googleapis.com/auth/youtube.force-ssl"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/yt-analytics.readonly",
+    label: "https://www.googleapis.com/auth/yt-analytics.readonly",
+    values: ["https://www.googleapis.com/auth/yt-analytics.readonly"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
+    label: "https://www.googleapis.com/auth/yt-analytics-monetary.readonly",
+    values: ["https://www.googleapis.com/auth/yt-analytics-monetary.readonly"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.creator-community",
+    label: "https://www.googleapis.com/auth/youtube.creator-community",
+    values: ["https://www.googleapis.com/auth/youtube.creator-community"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.channel-memberships.creator",
+    label: "https://www.googleapis.com/auth/youtube.channel-memberships.creator",
+    values: ["https://www.googleapis.com/auth/youtube.channel-memberships.creator"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/youtube.third-party-link.creator",
+    label: "https://www.googleapis.com/auth/youtube.third-party-link.creator",
+    values: ["https://www.googleapis.com/auth/youtube.third-party-link.creator"],
+  },
+  {
+    id: "email,profile,openid",
+    label: "email,profile,openid",
+    values: ["email", "profile", "openid"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/drive.readonly",
+    label: "https://www.googleapis.com/auth/drive.readonly",
+    values: ["https://www.googleapis.com/auth/drive.readonly"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/drive.file",
+    label: "https://www.googleapis.com/auth/drive.file",
+    values: ["https://www.googleapis.com/auth/drive.file"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/home.platform.selected.devices",
+    label: "https://www.googleapis.com/auth/home.platform.selected.devices",
+    values: ["https://www.googleapis.com/auth/home.platform.selected.devices"],
+  },
+  {
+    id: "https://www.googleapis.com/auth/dataportability.youtube.music",
+    label: "https://www.googleapis.com/auth/dataportability.youtube.music",
+    values: ["https://www.googleapis.com/auth/dataportability.youtube.music"],
+  },
+];
+
+const GOOGLE_AUTH_SCOPE_PREFIX = "https://www.googleapis.com/auth/";
+const OIDC_SHORT_SCOPES = new Set(["openid", "email", "profile"]);
+
+function normalizeCustomScope(rawScope: string): string {
+  const trimmed = rawScope.trim();
+  if (!trimmed) return "";
+  if (
+    trimmed.startsWith(GOOGLE_AUTH_SCOPE_PREFIX) ||
+    /^https?:\/\//i.test(trimmed) ||
+    OIDC_SHORT_SCOPES.has(trimmed)
+  ) {
+    return trimmed;
+  }
+  return `${GOOGLE_AUTH_SCOPE_PREFIX}${trimmed.replace(/^\/+/, "")}`;
+}
+
+const DEFAULT_SELECTED_SCOPES = [
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.readonly",
+  "https://www.googleapis.com/auth/youtube.force-ssl",
+];
+
+export function Welcome({
+  channels,
+  clientId,
+  tokenInfo,
+  userInfo,
+}: {
+  channels?: any[] | null;
+  clientId?: string;
+  tokenInfo?: RawEndpointResponse | null;
+  userInfo?: RawEndpointResponse | null;
+}) {
   const [channel, setChannel] = useState<string | null>(null);
   const [playlists, setPlaylists] = useState<any>(null);
   const [useProdEndpoint, setUseProdEndpoint] = useState(true);
-  const [enableYtPermissions, setEnableYtPermissions] = useState(false);
-  const [includeProfileScopes, setIncludeProfileScopes] = useState(false);
+  const [enableYtPermissions, setEnableYtPermissions] = useState(true);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(DEFAULT_SELECTED_SCOPES);
+  const [customScopes, setCustomScopes] = useState("");
   const [useSandboxApi, setUseSandboxApi] = useState(false);
+
+  const parsedCustomScopes = Array.from(
+    new Set(
+      customScopes
+        .split(/[\s,]+/)
+        .map(normalizeCustomScope)
+        .filter(Boolean)
+    )
+  );
+
+  const toggleScope = (scopeId: string) => {
+    setSelectedScopes((prev) =>
+      prev.includes(scopeId) ? prev.filter((id) => id !== scopeId) : [...prev, scopeId]
+    );
+  };
 
 
 
@@ -42,9 +182,9 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
   }, []);
 
   return (
-    <main className="flex items-center justify-center pt-16 pb-4">
-      <div className="flex-1 flex flex-col items-center gap-16 min-h-0">
-        <div className="max-w-4xl w-full space-y-6 px-4 actions">
+    <main className="flex justify-center pt-10 pb-8 px-4">
+      <div className="w-full max-w-7xl grid grid-cols-1 lg:grid-cols-2 gap-6 items-start min-h-0">
+        <div className="w-full space-y-6 actions">
           <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4">
             <p className="leading-6 text-gray-700 dark:text-gray-200 text-center font-semibold">
               YouTube Channel Selection
@@ -91,7 +231,7 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
               ) : (
                 <p className="text-sm text-gray-500 dark:text-gray-400">No channel selected</p>
               )}
-              <div className="flex flex-col gap-2 w-full max-w-md my-2">
+              <div className="flex flex-col gap-2 w-full max-w-2xl my-2">
                 <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
                   <input
                     type="checkbox"
@@ -108,16 +248,7 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
                     onChange={(e) => setEnableYtPermissions(e.target.checked)}
                     className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
                   />
-                  Channel Picker
-                </label>
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeProfileScopes}
-                    onChange={(e) => setIncludeProfileScopes(e.target.checked)}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  Request Email, Profile, OpenID & Drive
+                  channel picker (&enable_yt_permissions=true)
                 </label>
                 <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
                   <input
@@ -133,17 +264,97 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
                   Use Sandbox YouTube API
                 </label>
               </div>
+              <div className="w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-3 bg-gray-50/50 dark:bg-gray-900/30">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                    Scopes{" "}
+                    <span className="font-normal text-gray-500 dark:text-gray-400">
+                      ({selectedScopes.length} selected
+                      {parsedCustomScopes.length > 0 ? ` + ${parsedCustomScopes.length} custom` : ""})
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedScopes(SCOPE_OPTIONS.map((opt) => opt.id))}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Select all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedScopes([]);
+                        setCustomScopes("");
+                      }}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedScopes(DEFAULT_SELECTED_SCOPES);
+                        setCustomScopes("");
+                      }}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      Reset default
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-1">
+                  {SCOPE_OPTIONS.map((scopeOption) => (
+                    <label
+                      key={scopeOption.id}
+                      className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200 cursor-pointer rounded-lg px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800/60"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedScopes.includes(scopeOption.id)}
+                        onChange={() => toggleScope(scopeOption.id)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                      />
+                      <span className="font-mono text-xs break-all">{scopeOption.label}</span>
+                    </label>
+                  ))}
+                </div>
+                <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
+                  <label
+                    htmlFor="custom-scopes"
+                    className="block text-xs font-medium text-gray-600 dark:text-gray-300"
+                  >
+                    Additional / custom scopes (space, comma, or newline separated;{" "}
+                    <span className="font-mono">https://www.googleapis.com/auth/</span> is added automatically if omitted)
+                  </label>
+                  <textarea
+                    id="custom-scopes"
+                    rows={2}
+                    value={customScopes}
+                    onChange={(e) => setCustomScopes(e.target.value)}
+                    placeholder="e.g. calendar.readonly or https://www.googleapis.com/auth/calendar.readonly"
+                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono text-xs text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  {parsedCustomScopes.length > 0 && (
+                    <p className="font-mono text-[11px] text-gray-500 dark:text-gray-400 break-all">
+                      Normalized: {parsedCustomScopes.join(" ")}
+                    </p>
+                  )}
+                </div>
+              </div>
               <div className="flex w-full gap-2 justify-center">
                 <button
                   onClick={() => {
                     const redirectUri = `${window.location.origin}/auth/google/callback`;
-                    const scopes = ["https://www.googleapis.com/auth/youtube.readonly"];
-                    if (includeProfileScopes) {
-                      scopes.push("openid", "email", "profile", "https://www.googleapis.com/auth/drive");
-                    }
+                    const checkedScopes = SCOPE_OPTIONS
+                      .filter((opt) => selectedScopes.includes(opt.id))
+                      .flatMap((opt) => opt.values);
+                    const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
                     const scope = scopes.join(" ");
                     const baseUrl = useProdEndpoint ? "https://accounts.google.com/o/oauth2/v2/auth" : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
-                    let authUrl = `${baseUrl}?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent(scope)}&include_granted_scopes=true&state=state_parameter_passthrough_value&access_type=offline&prompt=consent`;
+                    let authUrl = `${baseUrl}?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code`;
+                    if (scope) authUrl += `&scope=${encodeURIComponent(scope)}`;
+                    authUrl += `&include_granted_scopes=true&state=state_parameter_passthrough_value&access_type=offline&prompt=consent`;
                     if (enableYtPermissions) authUrl += "&enable_yt_permissions=true";
                     console.log("Final Auth URL:", authUrl);
                     window.location.href = authUrl;
@@ -169,10 +380,8 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
               </div>
             </div>
           </div>
-        </div>
-        <div className="playlists">
           {playlists && (
-            <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4 overflow-auto max-h-[400px] w-full max-w-[800px]">
+            <div className="playlists rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4 overflow-auto max-h-[400px] w-full">
               {playlists.items && playlists.items.length > 0 ? (
                 <div className="w-full overflow-x-auto">
                   <table className="w-full text-sm text-left text-gray-500 dark:text-gray-400">
@@ -202,8 +411,61 @@ export function Welcome({ channels, clientId }: { channels?: any[] | null; clien
             </div>
           )}
         </div>
+        <div className="w-full space-y-6">
+          {[
+            {
+              title: "OAuth Token Info",
+              defaultEndpoint: "https://oauth2.googleapis.com/tokeninfo",
+              data: tokenInfo,
+            },
+            {
+              title: "OAuth user info. Available when email,profile,openid is checked",
+              defaultEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
+              data: userInfo,
+            },
+          ].map(({ title, defaultEndpoint, data }) => (
+            <div
+              key={title}
+              className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                    {title}
+                  </h2>
+                  <p className="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">
+                    {data?.endpoint || defaultEndpoint}
+                  </p>
+                </div>
+                {data && (
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                      data.ok
+                        ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+                        : "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+                    }`}
+                  >
+                    {data.status !== null ? `HTTP ${data.status}` : "Network Error"}
+                  </span>
+                )}
+              </div>
+              {data ? (
+                <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                  {data.error
+                    ? data.error
+                    : typeof data.body === "string"
+                      ? data.body || "(empty response)"
+                      : JSON.stringify(data.body, null, 2)}
+                </pre>
+              ) : (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  No token yet. Authorize to inspect raw response.
+                </p>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
-      
     </main>
   );
 }

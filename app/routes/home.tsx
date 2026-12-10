@@ -1,6 +1,6 @@
 import { google } from "googleapis";
 import type { Route } from "./+types/home";
-import { Welcome } from "../welcome/welcome";
+import { Welcome, type RawEndpointResponse } from "../welcome/welcome";
 import { getSessionOAuth2Client } from "../services/auth";
 
 export function meta({}: Route.MetaArgs) {
@@ -10,9 +10,43 @@ export function meta({}: Route.MetaArgs) {
   ];
 }
 
+async function fetchRawEndpoint(
+  url: string,
+  displayEndpoint: string,
+  init?: RequestInit
+): Promise<RawEndpointResponse> {
+  try {
+    const response = await fetch(url, init);
+    const text = await response.text();
+    let body: unknown = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // Preserve raw text if response is not JSON
+    }
+    return {
+      endpoint: displayEndpoint,
+      status: response.status,
+      ok: response.ok,
+      body,
+    };
+  } catch (error) {
+    console.error(`Error fetching ${displayEndpoint}:`, error);
+    return {
+      endpoint: displayEndpoint,
+      status: null,
+      ok: false,
+      body: null,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function loader({ request }: Route.LoaderArgs) {
   let channels = null;
-  const { client } = await getSessionOAuth2Client(request);
+  let tokenInfo: RawEndpointResponse | null = null;
+  let userInfo: RawEndpointResponse | null = null;
+  const { client, tokens } = await getSessionOAuth2Client(request);
 
   if (client) {
     const cookie = request.headers.get("cookie") || "";
@@ -23,21 +57,54 @@ export async function loader({ request }: Route.LoaderArgs) {
       auth: client,
       ...(useSandbox && { rootUrl: "https://autopush-youtube.sandbox.googleapis.com" })
     });
-    try {
-      const response = await youtube.channels.list({
-        part: ["snippet", "id"],
-        mine: true,
-      });
-      channels = response.data.items;
-      console.info(response)
-    } catch (error) {
-      console.error("Error fetching channels:", error);
-    }
+
+    const accessToken = tokens?.access_token as string | undefined;
+
+    await Promise.all([
+      (async () => {
+        try {
+          const response = await youtube.channels.list({
+            part: ["snippet", "id"],
+            mine: true,
+          });
+          channels = response.data.items;
+          console.info(response);
+        } catch (error) {
+          console.error("Error fetching channels:", error);
+        }
+      })(),
+      (async () => {
+        if (!accessToken) return;
+        tokenInfo = await fetchRawEndpoint(
+          `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(accessToken)}`,
+          "https://oauth2.googleapis.com/tokeninfo"
+        );
+      })(),
+      (async () => {
+        if (!accessToken) return;
+        userInfo = await fetchRawEndpoint(
+          "https://www.googleapis.com/oauth2/v2/userinfo",
+          "https://www.googleapis.com/oauth2/v2/userinfo",
+          {
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+            },
+          }
+        );
+      })(),
+    ]);
   }
 
-  return { channels, clientId: process.env.CLIENT_ID };
+  return { channels, tokenInfo, userInfo, clientId: process.env.CLIENT_ID };
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
-  return <Welcome channels={loaderData.channels} clientId={loaderData.clientId} />;
+  return (
+    <Welcome
+      channels={loaderData.channels}
+      clientId={loaderData.clientId}
+      tokenInfo={loaderData.tokenInfo}
+      userInfo={loaderData.userInfo}
+    />
+  );
 }
