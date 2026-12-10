@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Form } from "react-router";
 import logoDark from "./logo-dark.svg";
 import logoLight from "./logo-light.svg";
 
@@ -110,10 +111,13 @@ function normalizeCustomScope(rawScope: string): string {
   return `${GOOGLE_AUTH_SCOPE_PREFIX}${trimmed.replace(/^\/+/, "")}`;
 }
 
+const OAUTH_PLAYGROUND_CLIENT_ID = "407408718192.apps.googleusercontent.com";
+
 const DEFAULT_SELECTED_SCOPES = [
   "https://www.googleapis.com/auth/youtube",
   "https://www.googleapis.com/auth/youtube.readonly",
   "https://www.googleapis.com/auth/youtube.force-ssl",
+  "email,profile,openid",
 ];
 
 export function Welcome({
@@ -121,11 +125,15 @@ export function Welcome({
   clientId,
   tokenInfo,
   userInfo,
+  accessToken,
+  refreshToken,
 }: {
   channels?: any[] | null;
   clientId?: string;
   tokenInfo?: RawEndpointResponse | null;
   userInfo?: RawEndpointResponse | null;
+  accessToken?: string | null;
+  refreshToken?: string | null;
 }) {
   const [channel, setChannel] = useState<string | null>(null);
   const [playlists, setPlaylists] = useState<any>(null);
@@ -133,9 +141,26 @@ export function Welcome({
   const [enableYtPermissions, setEnableYtPermissions] = useState(true);
   const [triggerOnePick, setTriggerOnePick] = useState(false);
   const [includeGrantedScopes, setIncludeGrantedScopes] = useState(false);
+  const [useCodeResponseType, setUseCodeResponseType] = useState(true);
+  const [useOfflineAccessType, setUseOfflineAccessType] = useState(true);
+  const [usePlaygroundClientId, setUsePlaygroundClientId] = useState(false);
   const [selectedScopes, setSelectedScopes] = useState<string[]>(DEFAULT_SELECTED_SCOPES);
   const [customScopes, setCustomScopes] = useState("");
   const [useSandboxApi, setUseSandboxApi] = useState(false);
+  const [origin, setOrigin] = useState("");
+  const [currentAccessToken, setCurrentAccessToken] = useState<string | null>(accessToken ?? null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCurrentAccessToken(accessToken ?? null);
+  }, [accessToken]);
+
+  const copyToClipboard = (field: string, value: string) => {
+    navigator.clipboard?.writeText(value).then(() => {
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 1500);
+    });
+  };
 
   const parsedCustomScopes = Array.from(
     new Set(
@@ -145,6 +170,32 @@ export function Welcome({
         .filter(Boolean)
     )
   );
+
+  const buildAuthUrl = (currentOrigin: string) => {
+    const redirectUri = `${currentOrigin}/auth/google/callback`;
+    const checkedScopes = SCOPE_OPTIONS
+      .filter((opt) => selectedScopes.includes(opt.id))
+      .flatMap((opt) => opt.values);
+    const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
+    const scope = scopes.join(" ");
+    const baseUrl = useProdEndpoint
+      ? "https://accounts.google.com/o/oauth2/v2/auth"
+      : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
+    const responseType = useCodeResponseType ? "code" : "token";
+    const accessType = useOfflineAccessType ? "offline" : "online";
+    const activeClientId = usePlaygroundClientId ? OAUTH_PLAYGROUND_CLIENT_ID : clientId;
+    let authUrl = `${baseUrl}?client_id=${activeClientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=${responseType}`;
+    if (scope) authUrl += `&scope=${encodeURIComponent(scope)}`;
+    if (includeGrantedScopes) authUrl += "&include_granted_scopes=true";
+    authUrl += `&state=state_parameter_passthrough_value`;
+    if (useCodeResponseType) authUrl += `&access_type=${accessType}`;
+    authUrl += `&prompt=consent`;
+    if (enableYtPermissions) authUrl += "&enable_yt_permissions=true";
+    if (triggerOnePick) authUrl += "&trigger_onepick=true";
+    return authUrl;
+  };
+
+  const finalAuthUrl = origin ? buildAuthUrl(origin) : "";
 
   const toggleScope = (scopeId: string) => {
     setSelectedScopes((prev) =>
@@ -159,7 +210,8 @@ export function Welcome({
     const searchParams = new URLSearchParams(window.location.search);
     const error = searchParams.get("error");
 
-    // Initialize state from cookie on mount
+    // Initialize state from cookie/window on mount
+    setOrigin(window.location.origin);
     setUseSandboxApi(document.cookie.includes("useSandboxApi=true"));
 
     if (error) {
@@ -192,26 +244,54 @@ export function Welcome({
                 Reminder: Revoke all existing OAuth authorizations before each test case.
               </p>
               <p className="text-sm text-amber-800 dark:text-amber-300">
-                Make sure to switch to the right Google account first, then remove this app&apos;s OAuth authorization on{" "}
+                Make sure to switch to{" "}
+                <span className="rounded bg-amber-200/80 dark:bg-amber-800/70 px-1.5 py-0.5 font-semibold text-amber-950 dark:text-amber-100">
+                  the right Google account or brand account
+                </span>{" "}
+                first, then remove this app&apos;s OAuth authorization on{" "}
                 <a
-                  href="https://myaccount.google.com/linkedapps"
+                  href="https://myaccount.google.com/permissions"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="font-medium underline hover:text-amber-950 dark:hover:text-amber-100 break-all"
+                  className="font-medium underline hover:text-amber-950 dark:hover:text-amber-100 break-words"
                 >
-                  https://myaccount.google.com/linkedapps
+                  https://myaccount.google.com/permissions
                 </a>
                 .
               </p>
             </div>
-            <a
-              href="https://myaccount.google.com/linkedapps"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="shrink-0 inline-flex items-center justify-center rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-            >
-              Manage Linked Apps
-            </a>
+            <div className="shrink-0 flex flex-wrap items-center gap-2">
+              <a
+                href="https://myaccount.google.com/permissions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+              >
+                Manage Linked Apps
+              </a>
+              <a
+                href="https://myaccount.google.com/brandaccounts?pageId=none"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+              >
+                See Brand Accounts
+              </a>
+              <Form method="post">
+                <input type="hidden" name="intent" value="forget_tokens" />
+                <button
+                  type="submit"
+                  onClick={() => {
+                    setChannel(null);
+                    setPlaylists(null);
+                    setCurrentAccessToken(null);
+                  }}
+                  className="inline-flex items-center justify-center rounded-lg bg-red-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900 cursor-pointer"
+                >
+                  Forget Tokens
+                </button>
+              </Form>
+            </div>
           </div>
           <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6 items-start min-h-0">
             <div className="w-full space-y-6 actions">
@@ -265,15 +345,6 @@ export function Welcome({
                     <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={useProdEndpoint}
-                        onChange={(e) => setUseProdEndpoint(e.target.checked)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      Use Prod Authorization Endpoint (uncheck for Autopush)
-                    </label>
-                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                      <input
-                        type="checkbox"
                         checked={enableYtPermissions}
                         onChange={(e) => setEnableYtPermissions(e.target.checked)}
                         className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
@@ -298,20 +369,68 @@ export function Welcome({
                       />
                       include_granted_scopes=true
                     </label>
-                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useSandboxApi}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setUseSandboxApi(checked);
-                          document.cookie = `useSandboxApi=${checked}; path=/`;
-                        }}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                      />
-                      Use Sandbox YouTube API
-                    </label>
                   </div>
+                  <details open className="w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 p-4 bg-gray-50/50 dark:bg-gray-900/30">
+                    <summary className="text-sm font-semibold text-gray-700 dark:text-gray-200 cursor-pointer select-none">
+                      Advanced
+                    </summary>
+                    <div className="flex flex-col gap-2 pt-3">
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useCodeResponseType}
+                          onChange={(e) => setUseCodeResponseType(e.target.checked)}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        response_type=code (token if unchecked)
+                      </label>
+                      <label
+                        className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                          useCodeResponseType ? "cursor-pointer" : "opacity-50 cursor-not-allowed"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={useOfflineAccessType}
+                          disabled={!useCodeResponseType}
+                          onChange={(e) => setUseOfflineAccessType(e.target.checked)}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
+                        />
+                        access_type=offline (online if unchecked{!useCodeResponseType ? "; omitted for response_type=token" : ""})
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useProdEndpoint}
+                          onChange={(e) => setUseProdEndpoint(e.target.checked)}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        Use Prod Authorization Endpoint (uncheck for Autopush)
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={useSandboxApi}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setUseSandboxApi(checked);
+                            document.cookie = `useSandboxApi=${checked}; path=/`;
+                          }}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        Use Sandbox YouTube API
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={usePlaygroundClientId}
+                          onChange={(e) => setUsePlaygroundClientId(e.target.checked)}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        Use OAuth playground client id
+                      </label>
+                    </div>
+                  </details>
                   <div className="w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-3 bg-gray-50/50 dark:bg-gray-900/30">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
@@ -393,19 +512,7 @@ export function Welcome({
                   <div className="flex w-full gap-2 justify-center">
                     <button
                       onClick={() => {
-                        const redirectUri = `${window.location.origin}/auth/google/callback`;
-                        const checkedScopes = SCOPE_OPTIONS
-                          .filter((opt) => selectedScopes.includes(opt.id))
-                          .flatMap((opt) => opt.values);
-                        const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
-                        const scope = scopes.join(" ");
-                        const baseUrl = useProdEndpoint ? "https://accounts.google.com/o/oauth2/v2/auth" : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
-                        let authUrl = `${baseUrl}?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code`;
-                        if (scope) authUrl += `&scope=${encodeURIComponent(scope)}`;
-                        if (includeGrantedScopes) authUrl += "&include_granted_scopes=true";
-                        authUrl += `&state=state_parameter_passthrough_value&access_type=offline&prompt=consent`;
-                        if (enableYtPermissions) authUrl += "&enable_yt_permissions=true";
-                        if (triggerOnePick) authUrl += "&trigger_onepick=true";
+                        const authUrl = buildAuthUrl(window.location.origin);
                         console.log("Final Auth URL:", authUrl);
                         window.location.href = authUrl;
                       }}
@@ -419,7 +526,10 @@ export function Welcome({
                           .then((res) => res.json())
                           .then((data) => {
                             if (data.error) alert(data.error);
-                            else alert("Access token refreshed successfully!");
+                            else {
+                              if (data.accessToken) setCurrentAccessToken(data.accessToken);
+                              alert("Access token refreshed successfully!");
+                            }
                           })
                           .catch((err) => console.error(err));
                       }}
@@ -462,26 +572,52 @@ export function Welcome({
               )}
             </div>
             <div className="w-full space-y-6">
+              <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                    Final Auth URL
+                  </h2>
+                  {finalAuthUrl && (
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard("authUrl", finalAuthUrl)}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {copiedField === "authUrl" ? "Copied!" : "Copy"}
+                    </button>
+                  )}
+                </div>
+                <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                  {finalAuthUrl || "Loading..."}
+                </pre>
+              </div>
               {[
                 {
                   title: "OAuth Token Info",
+                  note: null as string | null,
                   defaultEndpoint: "https://oauth2.googleapis.com/tokeninfo",
                   data: tokenInfo,
                 },
                 {
-                  title: "OAuth user info. Available when email,profile,openid is checked",
+                  title: "OAuth user info",
+                  note: "Available when email,profile,openid is checked",
                   defaultEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
                   data: userInfo,
                 },
-              ].map(({ title, defaultEndpoint, data }) => (
+              ].map(({ title, note, defaultEndpoint, data }) => (
                 <div
                   key={title}
                   className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                        {title}
+                    <div className="space-y-1">
+                      <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100 flex flex-wrap items-center gap-2">
+                        <span>{title}</span>
+                        {note && (
+                          <span className="rounded bg-amber-200/80 dark:bg-amber-800/70 px-1.5 py-0.5 text-xs font-semibold text-amber-950 dark:text-amber-100">
+                            {note}
+                          </span>
+                        )}
                       </h2>
                       <p className="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">
                         {data?.endpoint || defaultEndpoint}
@@ -513,6 +649,41 @@ export function Welcome({
                   )}
                 </div>
               ))}
+              <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4">
+                <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                  OAuth Tokens
+                </h2>
+                {[
+                  { id: "accessToken", label: "Access Token", value: currentAccessToken },
+                  { id: "refreshToken", label: "Refresh Token", value: refreshToken ?? null },
+                ].map(({ id, label, value }) => (
+                  <div key={id} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
+                        {label}
+                      </p>
+                      {value && (
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard(id, value)}
+                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {copiedField === id ? "Copied!" : "Copy"}
+                        </button>
+                      )}
+                    </div>
+                    {value ? (
+                      <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-3 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                        {value}
+                      </pre>
+                    ) : (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        None
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

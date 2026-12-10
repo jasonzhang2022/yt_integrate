@@ -7,7 +7,10 @@ export async function loader({ request }: LoaderFunctionArgs) {
   const refreshToken = tokens?.refresh_token;
 
   if (!refreshToken) {
-    return Response.json({ error: "No refresh token available. Please sign in first." }, { status: 400 });
+    return Response.json(
+      { error: "No refresh token available. Use response_type=code with access_type=offline to get a refresh token." },
+      { status: 400 }
+    );
   }
 
   try {

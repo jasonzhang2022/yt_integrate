@@ -1,7 +1,8 @@
 import { google } from "googleapis";
+import { redirect } from "react-router";
 import type { Route } from "./+types/home";
 import { Welcome, type RawEndpointResponse } from "../welcome/welcome";
-import { getSessionOAuth2Client } from "../services/auth";
+import { getSessionOAuth2Client, sessionStorage } from "../services/auth";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -40,6 +41,22 @@ async function fetchRawEndpoint(
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+export async function action({ request }: Route.ActionArgs) {
+  const formData = await request.formData();
+  const intent = formData.get("intent");
+
+  if (intent === "forget_tokens") {
+    const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+    return redirect("/", {
+      headers: {
+        "Set-Cookie": await sessionStorage.destroySession(session),
+      },
+    });
+  }
+
+  return null;
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -95,7 +112,14 @@ export async function loader({ request }: Route.LoaderArgs) {
     ]);
   }
 
-  return { channels, tokenInfo, userInfo, clientId: process.env.CLIENT_ID };
+  return {
+    channels,
+    tokenInfo,
+    userInfo,
+    accessToken: (tokens?.access_token as string | undefined) ?? null,
+    refreshToken: (tokens?.refresh_token as string | undefined) ?? null,
+    clientId: process.env.CLIENT_ID,
+  };
 }
 
 export default function Home({ loaderData }: Route.ComponentProps) {
@@ -105,6 +129,8 @@ export default function Home({ loaderData }: Route.ComponentProps) {
       clientId={loaderData.clientId}
       tokenInfo={loaderData.tokenInfo}
       userInfo={loaderData.userInfo}
+      accessToken={loaderData.accessToken}
+      refreshToken={loaderData.refreshToken}
     />
   );
 }
