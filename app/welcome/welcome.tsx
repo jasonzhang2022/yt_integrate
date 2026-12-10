@@ -131,6 +131,8 @@ export function Welcome({
   const [playlists, setPlaylists] = useState<any>(null);
   const [useProdEndpoint, setUseProdEndpoint] = useState(true);
   const [enableYtPermissions, setEnableYtPermissions] = useState(true);
+  const [triggerOnePick, setTriggerOnePick] = useState(false);
+  const [includeGrantedScopes, setIncludeGrantedScopes] = useState(false);
   const [selectedScopes, setSelectedScopes] = useState<string[]>(DEFAULT_SELECTED_SCOPES);
   const [customScopes, setCustomScopes] = useState("");
   const [useSandboxApi, setUseSandboxApi] = useState(false);
@@ -171,7 +173,7 @@ export function Welcome({
       }
     };
     window.addEventListener("message", handleAuthMessage);
-    
+
     const bc = new BroadcastChannel("auth_channel");
     bc.onmessage = handleAuthMessage;
 
@@ -183,289 +185,337 @@ export function Welcome({
 
   return (
     <main className="flex justify-center pt-10 pb-8 px-4">
-      <div className="w-full max-w-7xl grid grid-cols-1 lg:grid-cols-2 gap-6 items-start min-h-0">
-        <div className="w-full space-y-6 actions">
-          <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4">
-            <p className="leading-6 text-gray-700 dark:text-gray-200 text-center font-semibold">
-              YouTube Channel Selection
-            </p>
-            <div className="flex flex-col items-center gap-4">
-              {channels && channels.length > 0 ? (
-                <div className="w-full overflow-x-auto">
-                  <table className="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-                    <thead className="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
-                      <tr>
-                        <th scope="col" className="px-6 py-3">Channel Name</th>
-                        <th scope="col" className="px-6 py-3">Channel ID</th>
-                        <th scope="col" className="px-6 py-3">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {channels.map((c: any) => (
-                        <tr key={c.id} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
-                          <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">
-                            {c.snippet.title}
-                          </td>
-                          <td className="px-6 py-4">
-                            {c.id}
-                          </td>
-                          <td className="px-6 py-4">
-                            <button
-                              onClick={() => {
-                                setChannel(c.snippet.title);
-                                fetch(`/playlists?channelId=${c.id}`)
-                                  .then((res) => res.json())
-                                  .then((data) => setPlaylists(data))
-                                  .catch((err) => console.error(err));
-                              }}
-                              className="font-medium text-blue-600 dark:text-blue-500 hover:underline"
-                            >
-                              Show Playlists
-                            </button>
-                          </td>
-                        </tr>
+        <div className="w-full max-w-7xl flex flex-col gap-6 min-h-0">
+          <div className="rounded-3xl border border-amber-200 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/30 px-6 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
+                Reminder: Revoke all existing OAuth authorizations before each test case.
+              </p>
+              <p className="text-sm text-amber-800 dark:text-amber-300">
+                Make sure to switch to the right Google account first, then remove this app&apos;s OAuth authorization on{" "}
+                <a
+                  href="https://myaccount.google.com/linkedapps"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium underline hover:text-amber-950 dark:hover:text-amber-100 break-all"
+                >
+                  https://myaccount.google.com/linkedapps
+                </a>
+                .
+              </p>
+            </div>
+            <a
+              href="https://myaccount.google.com/linkedapps"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="shrink-0 inline-flex items-center justify-center rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-amber-700 focus:outline-none focus:ring-2 focus:ring-amber-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
+            >
+              Manage Linked Apps
+            </a>
+          </div>
+          <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-6 items-start min-h-0">
+            <div className="w-full space-y-6 actions">
+              <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4">
+                <p className="leading-6 text-gray-700 dark:text-gray-200 text-center font-semibold">
+                  YouTube Channel Selection
+                </p>
+                <div className="flex flex-col items-center gap-4">
+                  {channels && channels.length > 0 ? (
+                    <div className="w-full overflow-x-auto">
+                      <table className="w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                        <thead className="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
+                          <tr>
+                            <th scope="col" className="px-6 py-3">Channel Name</th>
+                            <th scope="col" className="px-6 py-3">Channel ID</th>
+                            <th scope="col" className="px-6 py-3">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {channels.map((c: any) => (
+                            <tr key={c.id} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
+                              <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">
+                                {c.snippet.title}
+                              </td>
+                              <td className="px-6 py-4">
+                                {c.id}
+                              </td>
+                              <td className="px-6 py-4">
+                                <button
+                                  onClick={() => {
+                                    setChannel(c.snippet.title);
+                                    fetch(`/playlists?channelId=${c.id}`)
+                                      .then((res) => res.json())
+                                      .then((data) => setPlaylists(data))
+                                      .catch((err) => console.error(err));
+                                  }}
+                                  className="font-medium text-blue-600 dark:text-blue-500 hover:underline"
+                                >
+                                  Show Playlists
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">No channel selected</p>
+                  )}
+                  <div className="flex flex-col gap-2 w-full max-w-2xl my-2">
+                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useProdEndpoint}
+                        onChange={(e) => setUseProdEndpoint(e.target.checked)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Use Prod Authorization Endpoint (uncheck for Autopush)
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={enableYtPermissions}
+                        onChange={(e) => setEnableYtPermissions(e.target.checked)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      channel picker (&enable_yt_permissions=true)
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={triggerOnePick}
+                        onChange={(e) => setTriggerOnePick(e.target.checked)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      OnePick(&trigger_onepick=true)
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={includeGrantedScopes}
+                        onChange={(e) => setIncludeGrantedScopes(e.target.checked)}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      include_granted_scopes=true
+                    </label>
+                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useSandboxApi}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setUseSandboxApi(checked);
+                          document.cookie = `useSandboxApi=${checked}; path=/`;
+                        }}
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Use Sandbox YouTube API
+                    </label>
+                  </div>
+                  <div className="w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-3 bg-gray-50/50 dark:bg-gray-900/30">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                        Scopes{" "}
+                        <span className="font-normal text-gray-500 dark:text-gray-400">
+                          ({selectedScopes.length} selected
+                          {parsedCustomScopes.length > 0 ? ` + ${parsedCustomScopes.length} custom` : ""})
+                        </span>
+                      </p>
+                      <div className="flex items-center gap-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedScopes(SCOPE_OPTIONS.map((opt) => opt.id))}
+                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Select all
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedScopes([]);
+                            setCustomScopes("");
+                          }}
+                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedScopes(DEFAULT_SELECTED_SCOPES);
+                            setCustomScopes("");
+                          }}
+                          className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          Reset default
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {SCOPE_OPTIONS.map((scopeOption) => (
+                        <label
+                          key={scopeOption.id}
+                          className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200 cursor-pointer rounded-lg px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800/60"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={selectedScopes.includes(scopeOption.id)}
+                            onChange={() => toggleScope(scopeOption.id)}
+                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0"
+                          />
+                          <span className="font-mono text-xs break-all">{scopeOption.label}</span>
+                        </label>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-sm text-gray-500 dark:text-gray-400">No channel selected</p>
-              )}
-              <div className="flex flex-col gap-2 w-full max-w-2xl my-2">
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useProdEndpoint}
-                    onChange={(e) => setUseProdEndpoint(e.target.checked)}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  Use Prod Authorization Endpoint (uncheck for Autopush)
-                </label>
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={enableYtPermissions}
-                    onChange={(e) => setEnableYtPermissions(e.target.checked)}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  channel picker (&enable_yt_permissions=true)
-                </label>
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={useSandboxApi}
-                    onChange={(e) => {
-                      const checked = e.target.checked;
-                      setUseSandboxApi(checked);
-                      document.cookie = `useSandboxApi=${checked}; path=/`;
-                    }}
-                    className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                  />
-                  Use Sandbox YouTube API
-                </label>
-              </div>
-              <div className="w-full max-w-2xl rounded-2xl border border-gray-200 dark:border-gray-700 p-4 space-y-3 bg-gray-50/50 dark:bg-gray-900/30">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                    Scopes{" "}
-                    <span className="font-normal text-gray-500 dark:text-gray-400">
-                      ({selectedScopes.length} selected
-                      {parsedCustomScopes.length > 0 ? ` + ${parsedCustomScopes.length} custom` : ""})
-                    </span>
-                  </p>
-                  <div className="flex items-center gap-3 text-xs">
+                    </div>
+                    <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
+                      <label
+                        htmlFor="custom-scopes"
+                        className="block text-xs font-medium text-gray-600 dark:text-gray-300"
+                      >
+                        Additional / custom scopes (space, comma, or newline separated;{" "}
+                        <span className="font-mono">https://www.googleapis.com/auth/</span> is added automatically if omitted)
+                      </label>
+                      <textarea
+                        id="custom-scopes"
+                        rows={2}
+                        value={customScopes}
+                        onChange={(e) => setCustomScopes(e.target.value)}
+                        placeholder="e.g. calendar.readonly or https://www.googleapis.com/auth/calendar.readonly"
+                        className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono text-xs text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      {parsedCustomScopes.length > 0 && (
+                        <p className="font-mono text-[11px] text-gray-500 dark:text-gray-400 break-all">
+                          Normalized: {parsedCustomScopes.join(" ")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex w-full gap-2 justify-center">
                     <button
-                      type="button"
-                      onClick={() => setSelectedScopes(SCOPE_OPTIONS.map((opt) => opt.id))}
-                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      onClick={() => {
+                        const redirectUri = `${window.location.origin}/auth/google/callback`;
+                        const checkedScopes = SCOPE_OPTIONS
+                          .filter((opt) => selectedScopes.includes(opt.id))
+                          .flatMap((opt) => opt.values);
+                        const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
+                        const scope = scopes.join(" ");
+                        const baseUrl = useProdEndpoint ? "https://accounts.google.com/o/oauth2/v2/auth" : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
+                        let authUrl = `${baseUrl}?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code`;
+                        if (scope) authUrl += `&scope=${encodeURIComponent(scope)}`;
+                        if (includeGrantedScopes) authUrl += "&include_granted_scopes=true";
+                        authUrl += `&state=state_parameter_passthrough_value&access_type=offline&prompt=consent`;
+                        if (enableYtPermissions) authUrl += "&enable_yt_permissions=true";
+                        if (triggerOnePick) authUrl += "&trigger_onepick=true";
+                        console.log("Final Auth URL:", authUrl);
+                        window.location.href = authUrl;
+                      }}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
                     >
-                      Select all
+                      {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
                     </button>
                     <button
-                      type="button"
                       onClick={() => {
-                        setSelectedScopes([]);
-                        setCustomScopes("");
+                        fetch("/auth/google/refresh")
+                          .then((res) => res.json())
+                          .then((data) => {
+                            if (data.error) alert(data.error);
+                            else alert("Access token refreshed successfully!");
+                          })
+                          .catch((err) => console.error(err));
                       }}
-                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
                     >
-                      Clear
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedScopes(DEFAULT_SELECTED_SCOPES);
-                        setCustomScopes("");
-                      }}
-                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                    >
-                      Reset default
+                      New Access Token
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-col gap-1">
-                  {SCOPE_OPTIONS.map((scopeOption) => (
-                    <label
-                      key={scopeOption.id}
-                      className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200 cursor-pointer rounded-lg px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800/60"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={selectedScopes.includes(scopeOption.id)}
-                        onChange={() => toggleScope(scopeOption.id)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0"
-                      />
-                      <span className="font-mono text-xs break-all">{scopeOption.label}</span>
-                    </label>
-                  ))}
+              </div>
+              {playlists && (
+                <div className="playlists rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4 overflow-auto max-h-[400px] w-full">
+                  {playlists.items && playlists.items.length > 0 ? (
+                    <div className="w-full overflow-x-auto">
+                      <table className="w-full text-sm text-left text-gray-500 dark:text-gray-400">
+                        <thead className="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
+                          <tr>
+                            <th scope="col" className="px-6 py-3">Playlist ID</th>
+                            <th scope="col" className="px-6 py-3">Title</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {playlists.items.map((playlist: any) => (
+                            <tr key={playlist.id} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
+                              <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">
+                                {playlist.id}
+                              </td>
+                              <td className="px-6 py-4">
+                                {playlist.snippet?.title}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">No playlists found</p>
+                  )}
                 </div>
-                <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
-                  <label
-                    htmlFor="custom-scopes"
-                    className="block text-xs font-medium text-gray-600 dark:text-gray-300"
-                  >
-                    Additional / custom scopes (space, comma, or newline separated;{" "}
-                    <span className="font-mono">https://www.googleapis.com/auth/</span> is added automatically if omitted)
-                  </label>
-                  <textarea
-                    id="custom-scopes"
-                    rows={2}
-                    value={customScopes}
-                    onChange={(e) => setCustomScopes(e.target.value)}
-                    placeholder="e.g. calendar.readonly or https://www.googleapis.com/auth/calendar.readonly"
-                    className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-3 py-2 font-mono text-xs text-gray-800 dark:text-gray-100 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                  {parsedCustomScopes.length > 0 && (
-                    <p className="font-mono text-[11px] text-gray-500 dark:text-gray-400 break-all">
-                      Normalized: {parsedCustomScopes.join(" ")}
+              )}
+            </div>
+            <div className="w-full space-y-6">
+              {[
+                {
+                  title: "OAuth Token Info",
+                  defaultEndpoint: "https://oauth2.googleapis.com/tokeninfo",
+                  data: tokenInfo,
+                },
+                {
+                  title: "OAuth user info. Available when email,profile,openid is checked",
+                  defaultEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
+                  data: userInfo,
+                },
+              ].map(({ title, defaultEndpoint, data }) => (
+                <div
+                  key={title}
+                  className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                        {title}
+                      </h2>
+                      <p className="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">
+                        {data?.endpoint || defaultEndpoint}
+                      </p>
+                    </div>
+                    {data && (
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${data.ok
+                            ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+                            : "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+                          }`}
+                      >
+                        {data.status !== null ? `HTTP ${data.status}` : "Network Error"}
+                      </span>
+                    )}
+                  </div>
+                  {data ? (
+                    <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                      {data.error
+                        ? data.error
+                        : typeof data.body === "string"
+                          ? data.body || "(empty response)"
+                          : JSON.stringify(data.body, null, 2)}
+                    </pre>
+                  ) : (
+                    <p className="text-sm text-gray-500 dark:text-gray-400">
+                      No token yet. Authorize to inspect raw response.
                     </p>
                   )}
                 </div>
-              </div>
-              <div className="flex w-full gap-2 justify-center">
-                <button
-                  onClick={() => {
-                    const redirectUri = `${window.location.origin}/auth/google/callback`;
-                    const checkedScopes = SCOPE_OPTIONS
-                      .filter((opt) => selectedScopes.includes(opt.id))
-                      .flatMap((opt) => opt.values);
-                    const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
-                    const scope = scopes.join(" ");
-                    const baseUrl = useProdEndpoint ? "https://accounts.google.com/o/oauth2/v2/auth" : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
-                    let authUrl = `${baseUrl}?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code`;
-                    if (scope) authUrl += `&scope=${encodeURIComponent(scope)}`;
-                    authUrl += `&include_granted_scopes=true&state=state_parameter_passthrough_value&access_type=offline&prompt=consent`;
-                    if (enableYtPermissions) authUrl += "&enable_yt_permissions=true";
-                    console.log("Final Auth URL:", authUrl);
-                    window.location.href = authUrl;
-                  }}
-                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
-                >
-                  {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
-                </button>
-                <button
-                  onClick={() => {
-                    fetch("/auth/google/refresh")
-                      .then((res) => res.json())
-                      .then((data) => {
-                        if (data.error) alert(data.error);
-                        else alert("Access token refreshed successfully!");
-                      })
-                      .catch((err) => console.error(err));
-                  }}
-                  className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
-                >
-                  New Access Token
-                </button>
-              </div>
+              ))}
             </div>
           </div>
-          {playlists && (
-            <div className="playlists rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4 overflow-auto max-h-[400px] w-full">
-              {playlists.items && playlists.items.length > 0 ? (
-                <div className="w-full overflow-x-auto">
-                  <table className="w-full text-sm text-left text-gray-500 dark:text-gray-400">
-                    <thead className="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-400">
-                      <tr>
-                        <th scope="col" className="px-6 py-3">Playlist ID</th>
-                        <th scope="col" className="px-6 py-3">Title</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {playlists.items.map((playlist: any) => (
-                        <tr key={playlist.id} className="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600">
-                          <td className="px-6 py-4 font-medium text-gray-900 whitespace-nowrap dark:text-white">
-                            {playlist.id}
-                          </td>
-                          <td className="px-6 py-4">
-                            {playlist.snippet?.title}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-sm text-gray-500 dark:text-gray-400">No playlists found</p>
-              )}
-            </div>
-          )}
         </div>
-        <div className="w-full space-y-6">
-          {[
-            {
-              title: "OAuth Token Info",
-              defaultEndpoint: "https://oauth2.googleapis.com/tokeninfo",
-              data: tokenInfo,
-            },
-            {
-              title: "OAuth user info. Available when email,profile,openid is checked",
-              defaultEndpoint: "https://www.googleapis.com/oauth2/v2/userinfo",
-              data: userInfo,
-            },
-          ].map(({ title, defaultEndpoint, data }) => (
-            <div
-              key={title}
-              className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                    {title}
-                  </h2>
-                  <p className="text-xs font-mono text-gray-500 dark:text-gray-400 break-all">
-                    {data?.endpoint || defaultEndpoint}
-                  </p>
-                </div>
-                {data && (
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                      data.ok
-                        ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
-                        : "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
-                    }`}
-                  >
-                    {data.status !== null ? `HTTP ${data.status}` : "Network Error"}
-                  </span>
-                )}
-              </div>
-              {data ? (
-                <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
-                  {data.error
-                    ? data.error
-                    : typeof data.body === "string"
-                      ? data.body || "(empty response)"
-                      : JSON.stringify(data.body, null, 2)}
-                </pre>
-              ) : (
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  No token yet. Authorize to inspect raw response.
-                </p>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
     </main>
   );
 }
