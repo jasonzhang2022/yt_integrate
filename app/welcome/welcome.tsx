@@ -148,6 +148,7 @@ export function Welcome({
   const [customScopes, setCustomScopes] = useState("");
   const [useSandboxApi, setUseSandboxApi] = useState(false);
   const [origin, setOrigin] = useState("");
+  const [authUrlInput, setAuthUrlInput] = useState("");
   const [currentAccessToken, setCurrentAccessToken] = useState<string | null>(accessToken ?? null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
@@ -195,7 +196,15 @@ export function Welcome({
     return authUrl;
   };
 
-  const finalAuthUrl = origin ? buildAuthUrl(origin) : "";
+  const generatedAuthUrl = origin ? buildAuthUrl(origin) : "";
+
+  useEffect(() => {
+    if (generatedAuthUrl) {
+      setAuthUrlInput(generatedAuthUrl);
+    }
+  }, [generatedAuthUrl]);
+
+  const isAuthUrlCustomized = Boolean(generatedAuthUrl && authUrlInput !== generatedAuthUrl);
 
   const toggleScope = (scopeId: string) => {
     setSelectedScopes((prev) =>
@@ -509,35 +518,6 @@ export function Welcome({
                       )}
                     </div>
                   </div>
-                  <div className="flex w-full gap-2 justify-center">
-                    <button
-                      onClick={() => {
-                        const authUrl = buildAuthUrl(window.location.origin);
-                        console.log("Final Auth URL:", authUrl);
-                        window.location.href = authUrl;
-                      }}
-                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
-                    >
-                      {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
-                    </button>
-                    <button
-                      onClick={() => {
-                        fetch("/auth/google/refresh")
-                          .then((res) => res.json())
-                          .then((data) => {
-                            if (data.error) alert(data.error);
-                            else {
-                              if (data.accessToken) setCurrentAccessToken(data.accessToken);
-                              alert("Access token refreshed successfully!");
-                            }
-                          })
-                          .catch((err) => console.error(err));
-                      }}
-                      className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800"
-                    >
-                      New Access Token
-                    </button>
-                  </div>
                 </div>
               </div>
               {playlists && (
@@ -574,22 +554,54 @@ export function Welcome({
             <div className="w-full space-y-6">
               <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
-                    Final Auth URL
-                  </h2>
-                  {finalAuthUrl && (
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard("authUrl", finalAuthUrl)}
-                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-                    >
-                      {copiedField === "authUrl" ? "Copied!" : "Copy"}
-                    </button>
-                  )}
+                  <label
+                    htmlFor="customize-auth-url"
+                    className="text-sm font-semibold text-gray-800 dark:text-gray-100"
+                  >
+                    Customize auth url
+                  </label>
+                  <div className="flex items-center gap-3 text-xs">
+                    {isAuthUrlCustomized && (
+                      <button
+                        type="button"
+                        onClick={() => setAuthUrlInput(generatedAuthUrl)}
+                        className="font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Reset
+                      </button>
+                    )}
+                    {authUrlInput && (
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard("authUrl", authUrlInput)}
+                        className="font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        {copiedField === "authUrl" ? "Copied!" : "Copy"}
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
-                  {finalAuthUrl || "Loading..."}
-                </pre>
+                <textarea
+                  id="customize-auth-url"
+                  rows={5}
+                  value={authUrlInput}
+                  onChange={(e) => setAuthUrlInput(e.target.value)}
+                  placeholder="Loading..."
+                  className="w-full rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 break-all focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetUrl = authUrlInput.trim() || buildAuthUrl(window.location.origin);
+                      console.log("Final Auth URL:", targetUrl);
+                      window.location.href = targetUrl;
+                    }}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 cursor-pointer"
+                  >
+                    {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
+                  </button>
+                </div>
               </div>
               {[
                 {
@@ -683,6 +695,26 @@ export function Welcome({
                     )}
                   </div>
                 ))}
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      fetch("/auth/google/refresh")
+                        .then((res) => res.json())
+                        .then((data) => {
+                          if (data.error) alert(data.error);
+                          else {
+                            if (data.accessToken) setCurrentAccessToken(data.accessToken);
+                            alert("Access token refreshed successfully!");
+                          }
+                        })
+                        .catch((err) => console.error(err));
+                    }}
+                    className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 cursor-pointer"
+                  >
+                    New Access Token
+                  </button>
+                </div>
               </div>
             </div>
           </div>
