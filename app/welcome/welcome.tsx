@@ -583,7 +583,7 @@ export function Welcome({
                 </div>
                 <textarea
                   id="customize-auth-url"
-                  rows={5}
+                  rows={10}
                   value={authUrlInput}
                   onChange={(e) => setAuthUrlInput(e.target.value)}
                   placeholder="Loading..."
