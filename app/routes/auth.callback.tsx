@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { redirect } from "react-router";
 import type { Route } from "./+types/auth.callback";
-import { createOAuth2Client, sessionStorage } from "../services/auth";
+import { createOAuth2Client, getOAuthClientCredentials, sessionStorage } from "../services/auth";
 
 export async function loader({ request }: Route.LoaderArgs) {
   const url = new URL(request.url);
@@ -18,19 +18,19 @@ export async function loader({ request }: Route.LoaderArgs) {
     return { waitingForHashToken: true };
   }
 
-  const CLIENT_ID = process.env.CLIENT_ID;
-  const CLIENT_SECRET = process.env.CLIENT_SECRET;
+  const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+  const useTvClient = session.get("useTvClient") === true;
+  const { clientId, clientSecret } = getOAuthClientCredentials(useTvClient);
 
-  if (!CLIENT_ID || !CLIENT_SECRET) {
+  if (!clientId || !clientSecret) {
     return redirect("/?error=server_configuration_error");
   }
 
   try {
     const redirectUri = `${url.origin}/auth/google/callback`;
-    const client = createOAuth2Client(undefined, redirectUri);
+    const client = createOAuth2Client(undefined, redirectUri, useTvClient);
     const { tokens } = await client.getToken({ code, redirect_uri: redirectUri });
 
-    const session = await sessionStorage.getSession(request.headers.get("Cookie"));
     session.set("tokens", {
       access_token: tokens.access_token,
       token_type: tokens.token_type || "Bearer",

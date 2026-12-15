@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Form } from "react-router";
+import { useState, useEffect, useRef } from "react";
+import { Form, useFetcher, useRevalidator } from "react-router";
 import logoDark from "./logo-dark.svg";
 import logoLight from "./logo-light.svg";
 
@@ -112,6 +112,25 @@ function normalizeCustomScope(rawScope: string): string {
 }
 
 const OAUTH_PLAYGROUND_CLIENT_ID = "407408718192.apps.googleusercontent.com";
+const DEVICE_CODE_ENDPOINT = "https://oauth2.googleapis.com/device/code";
+
+const DEVICE_FLOW_ALLOWED_SCOPES = new Set([
+  "email",
+  "openid",
+  "profile",
+  "https://www.googleapis.com/auth/drive.appdata",
+  "https://www.googleapis.com/auth/drive.file",
+  "https://www.googleapis.com/auth/youtube",
+  "https://www.googleapis.com/auth/youtube.readonly",
+]);
+
+function isScopeOptionAllowedForDeviceFlow(option: ScopeOption): boolean {
+  return option.values.every((value) => DEVICE_FLOW_ALLOWED_SCOPES.has(value));
+}
+
+const DEVICE_FLOW_ALLOWED_SCOPE_IDS = new Set(
+  SCOPE_OPTIONS.filter(isScopeOptionAllowedForDeviceFlow).map((opt) => opt.id)
+);
 
 const DEFAULT_SELECTED_SCOPES = [
   "https://www.googleapis.com/auth/youtube",
@@ -120,9 +139,44 @@ const DEFAULT_SELECTED_SCOPES = [
   "email,profile,openid",
 ];
 
+const DEFAULT_TV_SELECTED_SCOPES = DEFAULT_SELECTED_SCOPES.filter((id) =>
+  DEVICE_FLOW_ALLOWED_SCOPE_IDS.has(id)
+);
+
+type DeviceFlowPhase =
+  | "idle"
+  | "requesting"
+  | "polling"
+  | "authorized"
+  | "denied"
+  | "expired"
+  | "cancelled"
+  | "error";
+
+type DeviceFlowSession = {
+  userCode: string;
+  verificationUrl: string;
+  expiresAt: number;
+  interval: number;
+};
+
+function formatCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(clamped / 60);
+  const seconds = clamped % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function formatRawBody(data: RawEndpointResponse): string {
+  if (data.error) return data.error;
+  if (typeof data.body === "string") return data.body || "(empty response)";
+  return JSON.stringify(data.body, null, 2);
+}
+
 export function Welcome({
   channels,
   clientId,
+  useTvClient = false,
   tokenInfo,
   userInfo,
   accessToken,
@@ -130,11 +184,20 @@ export function Welcome({
 }: {
   channels?: any[] | null;
   clientId?: string;
+  useTvClient?: boolean;
   tokenInfo?: RawEndpointResponse | null;
   userInfo?: RawEndpointResponse | null;
   accessToken?: string | null;
   refreshToken?: string | null;
 }) {
+  const tvClientFetcher = useFetcher();
+  const revalidator = useRevalidator();
+  const revalidatorRef = useRef(revalidator);
+  revalidatorRef.current = revalidator;
+  const isUpdatingTvClient = tvClientFetcher.state !== "idle";
+  const isTvClientChecked = tvClientFetcher.formData
+    ? tvClientFetcher.formData.get("useTvClient") === "true"
+    : useTvClient;
   const [channel, setChannel] = useState<string | null>(null);
   const [playlists, setPlaylists] = useState<any>(null);
   const [useProdEndpoint, setUseProdEndpoint] = useState(true);
@@ -144,13 +207,26 @@ export function Welcome({
   const [useCodeResponseType, setUseCodeResponseType] = useState(true);
   const [useOfflineAccessType, setUseOfflineAccessType] = useState(true);
   const [usePlaygroundClientId, setUsePlaygroundClientId] = useState(false);
-  const [selectedScopes, setSelectedScopes] = useState<string[]>(DEFAULT_SELECTED_SCOPES);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(() =>
+    useTvClient ? DEFAULT_TV_SELECTED_SCOPES : DEFAULT_SELECTED_SCOPES
+  );
   const [customScopes, setCustomScopes] = useState("");
   const [useSandboxApi, setUseSandboxApi] = useState(false);
   const [origin, setOrigin] = useState("");
   const [authUrlInput, setAuthUrlInput] = useState("");
   const [currentAccessToken, setCurrentAccessToken] = useState<string | null>(accessToken ?? null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [devicePhase, setDevicePhase] = useState<DeviceFlowPhase>("idle");
+  const [deviceSession, setDeviceSession] = useState<DeviceFlowSession | null>(null);
+  const [devicePollInterval, setDevicePollInterval] = useState(5);
+  const [devicePollCount, setDevicePollCount] = useState(0);
+  const [deviceSecondsLeft, setDeviceSecondsLeft] = useState(0);
+  const [deviceError, setDeviceError] = useState<string | null>(null);
+  const [deviceCodeResponse, setDeviceCodeResponse] = useState<RawEndpointResponse | null>(null);
+  const [devicePollResponse, setDevicePollResponse] = useState<RawEndpointResponse | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deviceAbortRef = useRef<AbortController | null>(null);
+  const deviceRunIdRef = useRef(0);
 
   useEffect(() => {
     setCurrentAccessToken(accessToken ?? null);
@@ -172,13 +248,243 @@ export function Welcome({
     )
   );
 
+  const effectiveSelectedScopeIds = isTvClientChecked
+    ? selectedScopes.filter((id) => DEVICE_FLOW_ALLOWED_SCOPE_IDS.has(id))
+    : selectedScopes;
+
+  const checkedScopes = SCOPE_OPTIONS
+    .filter((opt) => effectiveSelectedScopeIds.includes(opt.id))
+    .flatMap((opt) => opt.values);
+  const scopeString = Array.from(new Set([...checkedScopes, ...parsedCustomScopes])).join(" ");
+
+  const deviceCodeRequestPreview = [
+    `POST ${DEVICE_CODE_ENDPOINT}`,
+    "Content-Type: application/x-www-form-urlencoded",
+    "",
+    new URLSearchParams({
+      client_id: clientId ?? "",
+      scope: scopeString,
+    }).toString(),
+  ].join("\n");
+
+  const stopDevicePolling = () => {
+    deviceRunIdRef.current += 1;
+    if (pollTimerRef.current !== null) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (deviceAbortRef.current) {
+      deviceAbortRef.current.abort();
+      deviceAbortRef.current = null;
+    }
+  };
+
+  const resetDeviceFlow = () => {
+    stopDevicePolling();
+    setDevicePhase("idle");
+    setDeviceSession(null);
+    setDevicePollCount(0);
+    setDeviceSecondsLeft(0);
+    setDeviceError(null);
+    setDeviceCodeResponse(null);
+    setDevicePollResponse(null);
+  };
+
+  const cancelDeviceFlowOnServer = () => {
+    const formData = new FormData();
+    formData.set("intent", "cancel");
+    fetch("/auth/google/device/poll", {
+      method: "POST",
+      body: formData,
+      credentials: "same-origin",
+    }).catch((err) => console.error("Error cancelling device flow:", err));
+  };
+
+  const cancelDeviceFlow = () => {
+    stopDevicePolling();
+    setDevicePhase("cancelled");
+    setDeviceError(null);
+    cancelDeviceFlowOnServer();
+  };
+
+  const scheduleDevicePoll = (
+    runId: number,
+    delaySec: number,
+    intervalSec: number,
+    expiresAt: number
+  ) => {
+    pollTimerRef.current = setTimeout(async () => {
+      if (deviceRunIdRef.current !== runId) return;
+      if (Date.now() >= expiresAt) {
+        setDeviceSecondsLeft(0);
+        setDevicePhase("expired");
+        setDeviceError("The device code has expired. Start a new device flow.");
+        cancelDeviceFlowOnServer();
+        return;
+      }
+
+      const controller = new AbortController();
+      deviceAbortRef.current = controller;
+
+      try {
+        const res = await fetch("/auth/google/device/poll", {
+          method: "POST",
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (deviceRunIdRef.current !== runId) return;
+
+        setDevicePollCount((prev) => prev + 1);
+        if (data.endpoint) {
+          setDevicePollResponse({
+            endpoint: data.endpoint,
+            status: data.status ?? null,
+            ok: Boolean(data.ok),
+            body: data.body ?? null,
+            ...(data.status === null && data.error ? { error: data.error } : {}),
+          });
+        }
+
+        if (data.state === "authorized") {
+          setDevicePhase("authorized");
+          setDeviceError(null);
+          revalidatorRef.current.revalidate();
+          return;
+        }
+
+        if (data.state === "pending") {
+          scheduleDevicePoll(runId, intervalSec, intervalSec, expiresAt);
+          return;
+        }
+
+        if (data.state === "slow_down") {
+          const nextInterval = intervalSec + 5;
+          setDevicePollInterval(nextInterval);
+          scheduleDevicePoll(runId, nextInterval, nextInterval, expiresAt);
+          return;
+        }
+
+        const message = [data.error, data.errorDescription].filter(Boolean).join(": ");
+        if (data.state === "denied") {
+          setDevicePhase("denied");
+          setDeviceError(message || "Access denied by user.");
+          return;
+        }
+        if (data.state === "expired") {
+          setDevicePhase("expired");
+          setDeviceError(message || "The device code has expired. Start a new device flow.");
+          return;
+        }
+
+        setDevicePhase("error");
+        setDeviceError(message || `Polling failed (HTTP ${res.status})`);
+      } catch (err) {
+        if (deviceRunIdRef.current !== runId) return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        console.error("Device flow poll error:", err);
+        setDevicePhase("error");
+        setDeviceError(err instanceof Error ? err.message : String(err));
+      }
+    }, delaySec * 1000);
+  };
+
+  const startDeviceFlow = async () => {
+    stopDevicePolling();
+    const runId = deviceRunIdRef.current;
+    const controller = new AbortController();
+    deviceAbortRef.current = controller;
+
+    setDevicePhase("requesting");
+    setDeviceSession(null);
+    setDevicePollCount(0);
+    setDeviceSecondsLeft(0);
+    setDeviceError(null);
+    setDeviceCodeResponse(null);
+    setDevicePollResponse(null);
+
+    try {
+      const formData = new FormData();
+      formData.set("scope", scopeString);
+      const res = await fetch("/auth/google/device/code", {
+        method: "POST",
+        body: formData,
+        credentials: "same-origin",
+        signal: controller.signal,
+      });
+      const data = await res.json();
+      if (deviceRunIdRef.current !== runId) return;
+
+      if (data.endpoint) {
+        setDeviceCodeResponse({
+          endpoint: data.endpoint,
+          status: data.status ?? null,
+          ok: Boolean(data.ok),
+          body: data.body ?? null,
+          ...(data.status === null && data.error ? { error: data.error } : {}),
+        });
+      }
+
+      if (!res.ok || !data.ok) {
+        const message = [data.error, data.errorDescription].filter(Boolean).join(": ");
+        setDevicePhase("error");
+        setDeviceError(message || `Failed to start device flow (HTTP ${res.status})`);
+        return;
+      }
+
+      const interval =
+        typeof data.interval === "number" && data.interval > 0 ? data.interval : 5;
+      const expiresIn =
+        typeof data.expiresIn === "number" && data.expiresIn > 0 ? data.expiresIn : 1800;
+      const expiresAt = Date.now() + expiresIn * 1000;
+
+      setDeviceSession({
+        userCode: data.userCode,
+        verificationUrl: data.verificationUrl,
+        expiresAt,
+        interval,
+      });
+      setDevicePollInterval(interval);
+      setDeviceSecondsLeft(expiresIn);
+      setDevicePhase("polling");
+      scheduleDevicePoll(runId, interval, interval, expiresAt);
+    } catch (err) {
+      if (deviceRunIdRef.current !== runId) return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      console.error("Device flow start error:", err);
+      setDevicePhase("error");
+      setDeviceError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (devicePhase !== "polling" || !deviceSession) return;
+    const updateCountdown = () => {
+      const remaining = Math.ceil((deviceSession.expiresAt - Date.now()) / 1000);
+      if (remaining <= 0) {
+        setDeviceSecondsLeft(0);
+        stopDevicePolling();
+        setDevicePhase("expired");
+        setDeviceError("The device code has expired. Start a new device flow.");
+        cancelDeviceFlowOnServer();
+      } else {
+        setDeviceSecondsLeft(remaining);
+      }
+    };
+    updateCountdown();
+    const timer = setInterval(updateCountdown, 1000);
+    return () => clearInterval(timer);
+  }, [devicePhase, deviceSession]);
+
+  useEffect(() => {
+    return () => {
+      stopDevicePolling();
+    };
+  }, []);
+
   const buildAuthUrl = (currentOrigin: string) => {
     const redirectUri = `${currentOrigin}/auth/google/callback`;
-    const checkedScopes = SCOPE_OPTIONS
-      .filter((opt) => selectedScopes.includes(opt.id))
-      .flatMap((opt) => opt.values);
-    const scopes = Array.from(new Set([...checkedScopes, ...parsedCustomScopes]));
-    const scope = scopes.join(" ");
+    const scope = scopeString;
     const baseUrl = useProdEndpoint
       ? "https://accounts.google.com/o/oauth2/v2/auth"
       : "https://accounts.sandbox.google.com/o/oauth2/v2/auth";
@@ -291,6 +597,7 @@ export function Welcome({
                 <button
                   type="submit"
                   onClick={() => {
+                    resetDeviceFlow();
                     setChannel(null);
                     setPlaylists(null);
                     setCurrentAccessToken(null);
@@ -351,30 +658,50 @@ export function Welcome({
                     <p className="text-sm text-gray-500 dark:text-gray-400">No channel selected</p>
                   )}
                   <div className="flex flex-col gap-2 w-full max-w-2xl my-2">
-                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                    {isTvClientChecked && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Web-only OAuth toggles are disabled while TV client (device flow) is selected.
+                      </p>
+                    )}
+                    <label
+                      className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                        isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         checked={enableYtPermissions}
+                        disabled={isTvClientChecked}
                         onChange={(e) => setEnableYtPermissions(e.target.checked)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                       />
                       channel picker (&enable_yt_permissions=true)
                     </label>
-                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                    <label
+                      className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                        isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         checked={triggerOnePick}
+                        disabled={isTvClientChecked}
                         onChange={(e) => setTriggerOnePick(e.target.checked)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                       />
                       OnePick(&trigger_onepick=true)
                     </label>
-                    <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                    <label
+                      className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                        isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         checked={includeGrantedScopes}
+                        disabled={isTvClientChecked}
                         onChange={(e) => setIncludeGrantedScopes(e.target.checked)}
-                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                       />
                       include_granted_scopes=true
                     </label>
@@ -384,35 +711,45 @@ export function Welcome({
                       Advanced
                     </summary>
                     <div className="flex flex-col gap-2 pt-3">
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <label
+                        className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                          isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={useCodeResponseType}
+                          disabled={isTvClientChecked}
                           onChange={(e) => setUseCodeResponseType(e.target.checked)}
-                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                         />
                         response_type=code (token if unchecked)
                       </label>
                       <label
                         className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
-                          useCodeResponseType ? "cursor-pointer" : "opacity-50 cursor-not-allowed"
+                          !isTvClientChecked && useCodeResponseType ? "cursor-pointer" : "opacity-50 cursor-not-allowed"
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={useOfflineAccessType}
-                          disabled={!useCodeResponseType}
+                          disabled={isTvClientChecked || !useCodeResponseType}
                           onChange={(e) => setUseOfflineAccessType(e.target.checked)}
                           className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                         />
-                        access_type=offline (online if unchecked{!useCodeResponseType ? "; omitted for response_type=token" : ""})
+                        access_type=offline (online if unchecked{!isTvClientChecked && !useCodeResponseType ? "; omitted for response_type=token" : ""})
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <label
+                        className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                          isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={useProdEndpoint}
+                          disabled={isTvClientChecked}
                           onChange={(e) => setUseProdEndpoint(e.target.checked)}
-                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                         />
                         Use Prod Authorization Endpoint (uncheck for Autopush)
                       </label>
@@ -429,14 +766,43 @@ export function Welcome({
                         />
                         Use Sandbox YouTube API
                       </label>
-                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                      <label
+                        className={`flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 ${
+                          isTvClientChecked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                        }`}
+                      >
                         <input
                           type="checkbox"
                           checked={usePlaygroundClientId}
+                          disabled={isTvClientChecked}
                           onChange={(e) => setUsePlaygroundClientId(e.target.checked)}
-                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
                         />
                         Use OAuth playground client id
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isTvClientChecked}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            resetDeviceFlow();
+                            setChannel(null);
+                            setPlaylists(null);
+                            setCurrentAccessToken(null);
+                            if (checked) {
+                              setSelectedScopes((prev) =>
+                                prev.filter((id) => DEVICE_FLOW_ALLOWED_SCOPE_IDS.has(id))
+                              );
+                            }
+                            tvClientFetcher.submit(
+                              { intent: "set_tv_client", useTvClient: String(checked) },
+                              { method: "post" }
+                            );
+                          }}
+                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        Use TV client (device flow; TV_CLIENT_ID / TV_CLIENT_SECRET; clears OAuth tokens)
                       </label>
                     </div>
                   </details>
@@ -445,14 +811,21 @@ export function Welcome({
                       <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
                         Scopes{" "}
                         <span className="font-normal text-gray-500 dark:text-gray-400">
-                          ({selectedScopes.length} selected
+                          ({effectiveSelectedScopeIds.length} selected
                           {parsedCustomScopes.length > 0 ? ` + ${parsedCustomScopes.length} custom` : ""})
                         </span>
                       </p>
                       <div className="flex items-center gap-3 text-xs">
                         <button
                           type="button"
-                          onClick={() => setSelectedScopes(SCOPE_OPTIONS.map((opt) => opt.id))}
+                          onClick={() =>
+                            setSelectedScopes(
+                              (isTvClientChecked
+                                ? SCOPE_OPTIONS.filter(isScopeOptionAllowedForDeviceFlow)
+                                : SCOPE_OPTIONS
+                              ).map((opt) => opt.id)
+                            )
+                          }
                           className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
                         >
                           Select all
@@ -470,7 +843,9 @@ export function Welcome({
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedScopes(DEFAULT_SELECTED_SCOPES);
+                            setSelectedScopes(
+                              isTvClientChecked ? DEFAULT_TV_SELECTED_SCOPES : DEFAULT_SELECTED_SCOPES
+                            );
                             setCustomScopes("");
                           }}
                           className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
@@ -479,21 +854,35 @@ export function Welcome({
                         </button>
                       </div>
                     </div>
+                    {isTvClientChecked && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Scopes not permitted by Google&apos;s limited-input device flow are disabled.
+                      </p>
+                    )}
                     <div className="flex flex-col gap-1">
-                      {SCOPE_OPTIONS.map((scopeOption) => (
-                        <label
-                          key={scopeOption.id}
-                          className="flex items-center gap-2.5 text-gray-700 dark:text-gray-200 cursor-pointer rounded-lg px-2 py-1 hover:bg-gray-100 dark:hover:bg-gray-800/60"
-                        >
-                          <input
-                            type="checkbox"
-                            checked={selectedScopes.includes(scopeOption.id)}
-                            onChange={() => toggleScope(scopeOption.id)}
-                            className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0"
-                          />
-                          <span className="font-mono text-xs break-all">{scopeOption.label}</span>
-                        </label>
-                      ))}
+                      {SCOPE_OPTIONS.map((scopeOption) => {
+                        const isScopeDisabled =
+                          isTvClientChecked && !DEVICE_FLOW_ALLOWED_SCOPE_IDS.has(scopeOption.id);
+                        return (
+                          <label
+                            key={scopeOption.id}
+                            className={`flex items-center gap-2.5 text-gray-700 dark:text-gray-200 rounded-lg px-2 py-1 ${
+                              isScopeDisabled
+                                ? "opacity-50 cursor-not-allowed"
+                                : "cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800/60"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={!isScopeDisabled && effectiveSelectedScopeIds.includes(scopeOption.id)}
+                              disabled={isScopeDisabled}
+                              onChange={() => toggleScope(scopeOption.id)}
+                              className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 shrink-0 disabled:cursor-not-allowed"
+                            />
+                            <span className="font-mono text-xs break-all">{scopeOption.label}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                     <div className="pt-2 border-t border-gray-200 dark:border-gray-700 space-y-1.5">
                       <label
@@ -552,57 +941,227 @@ export function Welcome({
               )}
             </div>
             <div className="w-full space-y-6">
-              <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="customize-auth-url"
-                    className="text-sm font-semibold text-gray-800 dark:text-gray-100"
-                  >
-                    Customize auth url
-                  </label>
-                  <div className="flex items-center gap-3 text-xs">
-                    {isAuthUrlCustomized && (
+              {isTvClientChecked ? (
+                <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <h2 className="text-sm font-semibold text-gray-800 dark:text-gray-100">
+                        Device Flow Authorization
+                      </h2>
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        OAuth 2.0 for TV and limited-input devices (runs via server using TV client credentials)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard("deviceReq", deviceCodeRequestPreview)}
+                      className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {copiedField === "deviceReq" ? "Copied!" : "Copy request"}
+                    </button>
+                  </div>
+                  <pre className="overflow-x-auto rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                    {isUpdatingTvClient ? "Switching to TV client..." : deviceCodeRequestPreview}
+                  </pre>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {devicePhase === "polling" && (
                       <button
                         type="button"
-                        onClick={() => setAuthUrlInput(generatedAuthUrl)}
-                        className="font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                        onClick={cancelDeviceFlow}
+                        className="rounded-lg border border-gray-300 dark:border-gray-600 px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 focus:outline-none focus:ring-2 focus:ring-gray-400 cursor-pointer"
                       >
-                        Reset
+                        Cancel
                       </button>
                     )}
-                    {authUrlInput && (
-                      <button
-                        type="button"
-                        onClick={() => copyToClipboard("authUrl", authUrlInput)}
-                        className="font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    <button
+                      type="button"
+                      disabled={isUpdatingTvClient || devicePhase === "requesting" || !scopeString}
+                      onClick={startDeviceFlow}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {devicePhase === "requesting"
+                        ? "Requesting Code..."
+                        : deviceSession
+                          ? "Request New Code"
+                          : "Start Device Flow"}
+                    </button>
+                  </div>
+                  {!scopeString && (
+                    <p className="text-xs text-amber-700 dark:text-amber-300">
+                      Select at least one scope to start the device flow.
+                    </p>
+                  )}
+                  {deviceSession && (
+                    <div className="rounded-2xl border border-blue-200 bg-blue-50/70 dark:border-blue-800/60 dark:bg-blue-950/30 p-4 space-y-3">
+                      <div className="space-y-1">
+                        <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
+                          1. Open the verification URL
+                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          {/^https?:\/\//i.test(deviceSession.verificationUrl) ? (
+                            <a
+                              href={deviceSession.verificationUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm font-mono font-medium text-blue-700 dark:text-blue-300 underline break-all"
+                            >
+                              {deviceSession.verificationUrl}
+                            </a>
+                          ) : (
+                            <span className="text-sm font-mono text-gray-800 dark:text-gray-200 break-all">
+                              {deviceSession.verificationUrl}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard("verificationUrl", deviceSession.verificationUrl)}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer shrink-0"
+                          >
+                            {copiedField === "verificationUrl" ? "Copied!" : "Copy URL"}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="text-xs font-medium text-gray-600 dark:text-gray-300">
+                          2. Enter this code (case-sensitive)
+                        </p>
+                        <div className="flex items-center justify-between gap-3 rounded-xl bg-white dark:bg-gray-900 border border-blue-200 dark:border-blue-800/60 px-4 py-3">
+                          <span className="font-mono text-2xl font-bold tracking-widest text-gray-900 dark:text-white select-all">
+                            {deviceSession.userCode}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard("userCode", deviceSession.userCode)}
+                            className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 cursor-pointer shrink-0"
+                          >
+                            {copiedField === "userCode" ? "Copied!" : "Copy Code"}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 font-medium ${
+                            devicePhase === "authorized"
+                              ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+                              : devicePhase === "polling"
+                                ? "bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300"
+                                : devicePhase === "cancelled"
+                                  ? "bg-gray-200 text-gray-700 dark:bg-gray-800 dark:text-gray-300"
+                                  : "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+                          }`}
+                        >
+                          {devicePhase === "polling" && "Waiting for authorization…"}
+                          {devicePhase === "authorized" && "Authorized — tokens saved"}
+                          {devicePhase === "denied" && "Access denied"}
+                          {devicePhase === "expired" && "Code expired"}
+                          {devicePhase === "cancelled" && "Cancelled"}
+                          {devicePhase === "error" && "Error"}
+                        </span>
+                        {devicePhase === "polling" && (
+                          <span className="text-gray-600 dark:text-gray-300 font-mono">
+                            every {devicePollInterval}s · polls: {devicePollCount} · expires in{" "}
+                            {formatCountdown(deviceSecondsLeft)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {deviceError && (
+                    <div className="rounded-xl border border-red-200 bg-red-50 dark:border-red-800/60 dark:bg-red-950/30 px-4 py-3 text-xs text-red-800 dark:text-red-300 break-words">
+                      {deviceError}
+                    </div>
+                  )}
+                  {[
+                    { title: "Device Code Response", data: deviceCodeResponse },
+                    { title: "Latest Token Poll Response", data: devicePollResponse },
+                  ].map(({ title, data }) =>
+                    data ? (
+                      <details
+                        key={title}
+                        open={!data.ok && devicePhase !== "polling" ? true : undefined}
+                        className="group rounded-xl border border-gray-200 dark:border-gray-700 p-3 space-y-2 bg-gray-50/50 dark:bg-gray-900/30"
                       >
-                        {copiedField === "authUrl" ? "Copied!" : "Copy"}
-                      </button>
-                    )}
+                        <summary className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-gray-700 dark:text-gray-200 cursor-pointer select-none list-none">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="inline-block transition-transform group-open:rotate-90" aria-hidden="true">
+                              ▸
+                            </span>
+                            {title}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 font-medium ${
+                              data.ok
+                                ? "bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300"
+                                : "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                            }`}
+                          >
+                            {data.status !== null ? `HTTP ${data.status}` : "Network Error"}
+                          </span>
+                        </summary>
+                        <p className="text-[11px] font-mono text-gray-500 dark:text-gray-400 break-all">
+                          POST {data.endpoint}
+                        </p>
+                        <pre className="overflow-x-auto rounded-lg bg-gray-100 dark:bg-gray-900 p-3 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
+                          {formatRawBody(data)}
+                        </pre>
+                      </details>
+                    ) : null
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-3xl border border-gray-200 p-6 dark:border-gray-700 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="customize-auth-url"
+                      className="text-sm font-semibold text-gray-800 dark:text-gray-100"
+                    >
+                      Customize auth url
+                    </label>
+                    <div className="flex items-center gap-3 text-xs">
+                      {isAuthUrlCustomized && (
+                        <button
+                          type="button"
+                          onClick={() => setAuthUrlInput(generatedAuthUrl)}
+                          className="font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                      {authUrlInput && (
+                        <button
+                          type="button"
+                          onClick={() => copyToClipboard("authUrl", authUrlInput)}
+                          className="font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          {copiedField === "authUrl" ? "Copied!" : "Copy"}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    id="customize-auth-url"
+                    rows={10}
+                    value={authUrlInput}
+                    onChange={(e) => setAuthUrlInput(e.target.value)}
+                    placeholder="Loading..."
+                    className="w-full rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 break-all focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={isUpdatingTvClient}
+                      onClick={() => {
+                        const targetUrl = authUrlInput.trim() || buildAuthUrl(window.location.origin);
+                        console.log("Final Auth URL:", targetUrl);
+                        window.location.href = targetUrl;
+                      }}
+                      className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
+                    </button>
                   </div>
                 </div>
-                <textarea
-                  id="customize-auth-url"
-                  rows={10}
-                  value={authUrlInput}
-                  onChange={(e) => setAuthUrlInput(e.target.value)}
-                  placeholder="Loading..."
-                  className="w-full rounded-xl border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 break-all focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetUrl = authUrlInput.trim() || buildAuthUrl(window.location.origin);
-                      console.log("Final Auth URL:", targetUrl);
-                      window.location.href = targetUrl;
-                    }}
-                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-800 cursor-pointer"
-                  >
-                    {channels && channels.length > 0 ? "Change Channel" : "Select Channel"}
-                  </button>
-                </div>
-              </div>
+              )}
               {[
                 {
                   title: "OAuth Token Info",
@@ -648,11 +1207,7 @@ export function Welcome({
                   </div>
                   {data ? (
                     <pre className="overflow-x-auto rounded-xl bg-gray-100 dark:bg-gray-900 p-4 text-xs font-mono text-gray-800 dark:text-gray-200 whitespace-pre-wrap break-all">
-                      {data.error
-                        ? data.error
-                        : typeof data.body === "string"
-                          ? data.body || "(empty response)"
-                          : JSON.stringify(data.body, null, 2)}
+                      {formatRawBody(data)}
                     </pre>
                   ) : (
                     <p className="text-sm text-gray-500 dark:text-gray-400">

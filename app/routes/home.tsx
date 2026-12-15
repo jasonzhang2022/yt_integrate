@@ -1,8 +1,8 @@
 import { google } from "googleapis";
-import { redirect } from "react-router";
+import { data, redirect } from "react-router";
 import type { Route } from "./+types/home";
 import { Welcome, type RawEndpointResponse } from "../welcome/welcome";
-import { getSessionOAuth2Client, sessionStorage } from "../services/auth";
+import { getOAuthClientCredentials, getSessionOAuth2Client, sessionStorage } from "../services/auth";
 
 export function meta({}: Route.MetaArgs) {
   return [
@@ -49,11 +49,33 @@ export async function action({ request }: Route.ActionArgs) {
 
   if (intent === "forget_tokens") {
     const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+    session.unset("tokens");
+    session.unset("deviceFlow");
     return redirect("/", {
       headers: {
-        "Set-Cookie": await sessionStorage.destroySession(session),
+        "Set-Cookie": await sessionStorage.commitSession(session),
       },
     });
+  }
+
+  if (intent === "set_tv_client") {
+    const session = await sessionStorage.getSession(request.headers.get("Cookie"));
+    const useTvClient = formData.get("useTvClient") === "true";
+    session.unset("tokens");
+    session.unset("deviceFlow");
+    if (useTvClient) {
+      session.set("useTvClient", true);
+    } else {
+      session.unset("useTvClient");
+    }
+    return data(
+      { ok: true, useTvClient },
+      {
+        headers: {
+          "Set-Cookie": await sessionStorage.commitSession(session),
+        },
+      }
+    );
   }
 
   return null;
@@ -63,7 +85,7 @@ export async function loader({ request }: Route.LoaderArgs) {
   let channels = null;
   let tokenInfo: RawEndpointResponse | null = null;
   let userInfo: RawEndpointResponse | null = null;
-  const { client, tokens } = await getSessionOAuth2Client(request);
+  const { client, tokens, useTvClient } = await getSessionOAuth2Client(request);
 
   if (client) {
     const cookie = request.headers.get("cookie") || "";
@@ -112,13 +134,16 @@ export async function loader({ request }: Route.LoaderArgs) {
     ]);
   }
 
+  const { clientId } = getOAuthClientCredentials(useTvClient);
+
   return {
     channels,
     tokenInfo,
     userInfo,
     accessToken: (tokens?.access_token as string | undefined) ?? null,
     refreshToken: (tokens?.refresh_token as string | undefined) ?? null,
-    clientId: process.env.CLIENT_ID,
+    clientId,
+    useTvClient,
   };
 }
 
@@ -127,6 +152,7 @@ export default function Home({ loaderData }: Route.ComponentProps) {
     <Welcome
       channels={loaderData.channels}
       clientId={loaderData.clientId}
+      useTvClient={loaderData.useTvClient}
       tokenInfo={loaderData.tokenInfo}
       userInfo={loaderData.userInfo}
       accessToken={loaderData.accessToken}
